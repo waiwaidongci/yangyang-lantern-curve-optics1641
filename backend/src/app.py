@@ -13,7 +13,7 @@ from src.enums import Role
 from src.errors import configure_errors
 from src.middleware import limit_body, request_context
 from src.models import audit
-from src.routes import auth, datasets, reviews, runs
+from src.routes import auth, datasets, grouping, reviews, runs
 from src.security import require
 
 
@@ -39,7 +39,7 @@ app = FastAPI(title=contract.TITLE, description=contract.WORKFLOW, version="1.0.
 configure_errors(app)
 app.middleware("http")(limit_body)
 app.middleware("http")(request_context)
-for router in (auth.router, datasets.router, runs.router, reviews.router):
+for router in (auth.router, datasets.router, runs.router, reviews.router, grouping.router):
     app.include_router(router, prefix="/api")
 
 
@@ -60,6 +60,16 @@ def workflow():
         "observation": contract.Observation.model_json_schema(),
         "parameters": contract.Parameters.model_json_schema(),
         "handoff_rule": decision.RULE, "handoff_route": "/api/runs/{run_id}/release/shade-template-checks",
+        "grouping_trial_route": "/api/grouping-trials",
+        "grouping_trial_workflow": {
+            "split": "fit / blind holdout / reserve, deterministic and shared by both parameter arms",
+            "selection": "both arms use the same holdout; the original 0.70 threshold gates first, then the higher holdout supported share wins",
+            "inspection": "reviewers record per-sheet verdicts on holdout samples while the trial is open",
+            "finalize": "inspected holdout samples are replaced with untouched reserves of the same template series; both arms recompute on the original fit sample",
+            "backfill": "when replacements cannot be covered, the trial stays awaiting_backfill until more samples are available",
+            "concurrency": "inspections and finalization run concurrently; the verdicts locked inside the finalize transaction decide",
+            "frozen_readback": "finalized results and holdout samples are read back unchanged",
+        },
     }
 
 

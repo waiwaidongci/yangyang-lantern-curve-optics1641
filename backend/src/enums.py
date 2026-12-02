@@ -17,3 +17,15 @@ class RunState(StrEnum):
 class Verdict(StrEnum):
     APPROVE = "approve"
     REJECT = "reject"
+
+
+class InspectionVerdict(StrEnum):
+    PASS = "pass"
+    FAIL = "fail"
+
+
+class TrialState(StrEnum):
+    OPEN = "open"
+    AWAITING_BACKFILL = "awaiting_backfill"
+    FINALIZED = "finalized"
+    FAILED = "failed"

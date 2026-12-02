@@ -42,6 +42,21 @@ curl --fail http://127.0.0.1:18311/api/auth/login \
 
 后续请求需提供 `Authorization: Bearer <access_token>`。读接口使用 `limit`、`offset` 分页。数据名称在同一工程内唯一，重复上传相同内容返回同一批次 ID。
 
+## 双参数分群试算与盲留样
+
+同批纸样先做一次确定性三分，再用两套分群参数（同一调优字段 `xi` 的两个取值）并行比较：
+
+1. 分析员 `POST /api/grouping-trials`，提交 `dataset_id` 与 `xi_a`、`xi_b`（默认 0.05 与 0.10，须不同）。后端按固定种子把每个模板系列分层为拟合样 `fit`、盲留样 `holdout`、备用样 `reserve`，拟合样沿用 420 条上限。两套参数在**同一份拟合样**上拟合、在**同一份盲留样**上评估。
+2. 择优沿用原门槛：先要求 `holdout_supported_share >= 0.70`，再在达标参数族中取盲留样归族率最高者；并列时拟合噪声率低者优先，仍并列取 `a` 组。试算创建即返回中标族与两套成绩。
+3. 审核员在工位对盲留样逐张登记判定：`PUT /api/grouping-trials/{id}/inspections`，每张留样只能登记一次，且只接受 `holdout` 角色的观测。
+4. 审核员 `POST /api/grouping-trials/{id}/finalize` 定案。定案事务对试算行与查样行加锁，**以定案时已查到判定的留样为准**：
+   - 被查过的留样失去盲性，两套旧成绩失效；只把这些留样换成同模板系列、且判定从未被查过的备用样，两套参数在**原拟合样不变**的前提下重算并重新择优。
+   - 备用样补不齐时试算转为 `awaiting_backfill`，接口返回 409 并列出缺口，不改动任何成绩；补齐后重新定案。
+   - 查样与定案并发执行，行锁保证定案快照一致。已定案的成绩与留样冻结，`GET /api/grouping-trials/{id}` 按原单回读，新查样与重复定案均返回 409。
+5. `GET /api/grouping-trials` 可按 `dataset_id` 分页列出试算；详情含三分清单、两套成绩与查样记录。
+
+试算状态取值为 `open`、`awaiting_backfill`、`finalized`、`failed`，结构见 `/openapi.json` 中的 `GroupingTrialDetail`。
+
 ## 容量约束交接
 
 审批通过后，`GET /api/runs/{id}/release/shade-template-checks?capacity=5` 生成本班次计划。
@@ -71,7 +86,8 @@ curl --fail http://127.0.0.1:18311/api/auth/login \
 
 ## 源码
 
-- `backend/src/domain/` 定义观测、算法、复核门槛和样本。
+- `backend/src/domain/` 定义观测、算法、复核门槛和样本。`splitting.py` 负责拟合/盲留/备用三分，`grouping.py` 负责双参数试算、择优与同系列换样。
+- `backend/src/routes/`、`schemas/`、`services/`、`models/` 分别处理 HTTP、数据结构、业务和查询；双参数试算对应 `grouping`、`inspections` 同名模块与 `migrations/002_grouping_trials.sql`。
 - `backend/src/routes/`、`schemas/`、`services/`、`models/` 分别处理 HTTP、数据结构、业务和查询。
 - `backend/src/worker.py` 执行后台任务。PostgreSQL 保存队列和领取租约，Redis 加速唤醒并执行请求配额。
 - `backend/migrations/` 保存数据库约束。角色、作业状态及审核枚举同时见 `backend/src/enums.py`。
